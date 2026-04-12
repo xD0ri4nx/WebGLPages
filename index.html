@@ -260,6 +260,74 @@
   document.addEventListener('keyup', (e) => keys[e.key.toLowerCase()] = false);
   const playerHitbox = new THREE.Box3();
 
+  // --- Click/Touch Movement System ---
+  const raycaster = new THREE.Raycaster();
+  const mouse = new THREE.Vector2();
+  const targetPosition = new THREE.Vector3();
+  let isMovingToTarget = false;
+  const moveSpeed = 0.8;
+
+  // Visual indicator for target position
+  const indicatorGeo = new THREE.RingGeometry(0.8, 1.2, 32);
+  const indicatorMat = new THREE.MeshBasicMaterial({
+    color: 0x00ff00,
+    transparent: true,
+    opacity: 0.7,
+    side: THREE.DoubleSide
+  });
+  const targetIndicator = new THREE.Mesh(indicatorGeo, indicatorMat);
+  targetIndicator.rotation.x = -Math.PI / 2;
+  targetIndicator.visible = false;
+  scene.add(targetIndicator);
+
+  function getTerrainHeight(x, z) {
+    let height = Math.sin(x / 10) * Math.cos(z / 10) * 5;
+    let d = Math.sqrt((x / 1.5) * (x / 1.5) + (z * z));
+    if (d >= 25 && d <= 45) {
+      if (d >= 30 && d <= 40) height = 0.5;
+      else if (d > 25 && d < 30) height = height * (1 - ((d - 25) / 5)) + 0.5 * ((d - 25) / 5);
+      else if (d > 40 && d < 45) height = height * (1 - ((45 - d) / 5)) + 0.5 * ((45 - d) / 5);
+    }
+    return height + 0.5;
+  }
+
+  function setTargetFromEvent(clientX, clientY) {
+    mouse.x = (clientX / window.innerWidth) * 2 - 1;
+    mouse.y = -(clientY / window.innerHeight) * 2 + 1;
+    raycaster.setFromCamera(mouse, camera);
+    const intersects = raycaster.intersectObject(plane);
+    if (intersects.length > 0) {
+      const point = intersects[0].point;
+      targetPosition.set(point.x, getTerrainHeight(point.x, point.z), point.z);
+      targetIndicator.position.copy(targetPosition);
+      targetIndicator.position.y += 0.1;
+      targetIndicator.visible = true;
+      isMovingToTarget = true;
+    }
+  }
+
+  // Mouse click event
+  renderer.domElement.addEventListener('click', (event) => {
+    setTargetFromEvent(event.clientX, event.clientY);
+  });
+
+  // Touch events for mobile
+  renderer.domElement.addEventListener('touchstart', (event) => {
+    event.preventDefault();
+    if (event.touches.length === 1) {
+      const touch = event.touches[0];
+      setTargetFromEvent(touch.clientX, touch.clientY);
+    }
+  }, { passive: false });
+
+  renderer.domElement.addEventListener('touchmove', (event) => {
+    event.preventDefault();
+    if (event.touches.length === 1) {
+      const touch = event.touches[0];
+      setTargetFromEvent(touch.clientX, touch.clientY);
+    }
+  }, { passive: false });
+
   // --- 3. Load the Rover Model ONCE and clone it ---
   gltfLoader.load('models/25042_Perseverance.glb', (gltf) => {
     const playerModel = gltf.scene;
@@ -357,10 +425,36 @@
     // --- Player Movement & Off-Roading ---
     const oldPosition = playerCar.position.clone();
 
+    // Click/Touch movement - move towards target position
+    if (isMovingToTarget) {
+      const direction = new THREE.Vector3();
+      direction.subVectors(targetPosition, playerCar.position);
+      direction.y = 0;
+      
+      const distance = direction.length();
+      
+      if (distance < 1.0) {
+        isMovingToTarget = false;
+        targetIndicator.visible = false;
+      } else {
+        direction.normalize();
+        playerCar.position.x += direction.x * moveSpeed * 0.5;
+        playerCar.position.z += direction.z * moveSpeed * 0.5;
+        playerCar.lookAt(playerCar.position.x + direction.x, playerCar.position.y, playerCar.position.z + direction.z);
+      }
+    }
+
+    // Keyboard controls (still available as alternative)
     if (keys['w']) playerCar.translateZ(-0.5);
     if (keys['s']) playerCar.translateZ(0.5);
     if (keys['a']) playerCar.rotation.y += 0.06;
     if (keys['d']) playerCar.rotation.y -= 0.06;
+
+    // Cancel target movement if keyboard is used
+    if (keys['w'] || keys['a'] || keys['s'] || keys['d']) {
+      isMovingToTarget = false;
+      targetIndicator.visible = false;
+    }
 
     let px = playerCar.position.x;
     let pz = playerCar.position.z;
@@ -389,6 +483,13 @@
 
     controls.update();
     renderer.render(scene, camera);
+
+    // Animate target indicator
+    if (targetIndicator.visible) {
+      const pulse = Math.sin(Date.now() * 0.01) * 0.3 + 0.7;
+      targetIndicator.material.opacity = pulse;
+      targetIndicator.rotation.z += 0.02;
+    }
   }
 
   animate();
